@@ -1,0 +1,279 @@
+--Connected Discord-GitHub
+--[[
+	========================================================================================
+
+	This module is for ProfileService, acting as the single source
+  for persistent player data.
+
+	Responsibilities
+		• Loading player profiles
+		• Reconciling profile data against the latest template
+		• Synchronising saved data with in-game Value objects
+		• Updating profile data before release
+		• Providing controlled access to ProfileService profiles
+
+==========================================================================================
+]]
+
+local PlayerDataHandler = {}
+
+------------------------------------------------------------------------------------------
+-- SERVICES
+------------------------------------------------------------------------------------------
+
+local Players = game:GetService("Players")
+local ServerScriptService = game:GetService("ServerScriptService")
+
+local ProfileService = require(ServerScriptService.ProfileService)
+
+------------------------------------------------------------------------------------------
+-- CONSTANTS
+------------------------------------------------------------------------------------------
+
+local PROFILE_KEY = "LeaderStatSave"
+
+-- Numeric indexes are maintained for backwards compatibility with existing saved data.
+local DATA_INDEX = {
+	Cash = 1,
+	Wins = 2,
+	Revives = 3,
+	ImmuneCoils = 4,
+	SlowCoils = 5,
+	ExtraData = 6,
+	ProntoSuit = 7,
+	Reserved = 8,
+}
+
+------------------------------------------------------------------------------------------
+-- EXTRA DATA
+------------------------------------------------------------------------------------------
+
+local ExtraData = {
+
+	CodesVersion = 1,
+
+	Codes = {
+
+		{
+			Name = "RELEASED!",
+			Reward = "Cash",
+			Ammount = 100,
+			Redeemed = false,
+		},
+
+		{
+			Name = "GET-ON-PRONTO!",
+			Reward = "Revive",
+			Ammount = 1,
+			Redeemed = false,
+		},
+
+		{
+			Name = "DIVE-IN!",
+			Reward = "Cash",
+			Ammount = 50,
+			Redeemed = false,
+		},
+	},
+}
+
+------------------------------------------------------------------------------------------
+-- PROFILE TEMPLATE
+------------------------------------------------------------------------------------------
+
+local ProfileTemplate = {
+
+	[DATA_INDEX.Cash] = 5,
+	[DATA_INDEX.Wins] = 0,
+	[DATA_INDEX.Revives] = 0,
+	[DATA_INDEX.ImmuneCoils] = 0,
+	[DATA_INDEX.SlowCoils] = 0,
+	[DATA_INDEX.ExtraData] = ExtraData,
+	[DATA_INDEX.ProntoSuit] = false,
+	[DATA_INDEX.Reserved] = "",
+}
+
+------------------------------------------------------------------------------------------
+-- PROFILE STORE
+------------------------------------------------------------------------------------------
+
+local ProfileStore = ProfileService.GetProfileStore(
+	PROFILE_KEY,
+	ProfileTemplate
+)
+
+local Profiles = {}
+
+------------------------------------------------------------------------------------------
+-- PRIVATE FUNCTIONS
+------------------------------------------------------------------------------------------
+
+-- Retrieves an active profile.
+local function GetProfile(player : Player)
+
+	local profile = Profiles[player]
+
+	assert(
+		profile,
+		string.format(
+			"No loaded profile exists for player %s (%d).",
+			player.Name,
+			player.UserId
+		)
+	)
+
+	return profile
+end
+
+------------------------------------------------------------------------------------------
+
+-- Applies loaded data to Roblox Value objects.
+local function ApplyProfile(player : Player, profile)
+
+	local leaderstats = player:WaitForChild("leaderstats")
+	local settings = player:WaitForChild("Settings")
+
+	leaderstats.Cash.Value = profile.Data[DATA_INDEX.Cash]
+	leaderstats.Wins.Value = profile.Data[DATA_INDEX.Wins]
+
+	settings.Revive.Value = profile.Data[DATA_INDEX.Revives]
+	settings.ImmuneCoil.Value = profile.Data[DATA_INDEX.ImmuneCoils]
+	settings.SlowCoil.Value = profile.Data[DATA_INDEX.SlowCoils]
+	settings.ProntoSuit.Value = profile.Data[DATA_INDEX.ProntoSuit]
+
+	if profile.Data[DATA_INDEX.ExtraData].CodesVersion ~= ExtraData.CodesVersion then
+
+		warn(
+			string.format(
+				"Updating code data for %s.",
+				player.Name
+			)
+		)
+
+		profile.Data[DATA_INDEX.ExtraData] = ExtraData
+
+	else
+
+		print(player.Name .. "'s code data is already up to date.")
+
+	end
+end
+
+------------------------------------------------------------------------------------------
+
+-- Reads live values back into ProfileService.
+local function SaveProfile(player : Player)
+
+	local profile = GetProfile(player)
+
+	local leaderstats = player:FindFirstChild("leaderstats")
+	local settings = player:FindFirstChild("Settings")
+
+	if not leaderstats or not settings then
+		return
+	end
+
+	profile.Data[DATA_INDEX.Cash] = leaderstats.Cash.Value
+	profile.Data[DATA_INDEX.Wins] = leaderstats.Wins.Value
+
+	profile.Data[DATA_INDEX.Revives] = settings.Revive.Value
+	profile.Data[DATA_INDEX.ImmuneCoils] = settings.ImmuneCoil.Value
+	profile.Data[DATA_INDEX.SlowCoils] = settings.SlowCoil.Value
+	profile.Data[DATA_INDEX.ProntoSuit] = settings.ProntoSuit.Value
+end
+
+------------------------------------------------------------------------------------------
+
+local function LoadPlayer(player : Player)
+
+	local profile = ProfileStore:LoadProfileAsync(
+		"Player_" .. player.UserId
+	)
+
+	if not profile then
+
+		player:Kick("Failed to load player data.")
+		return
+
+	end
+
+	profile:AddUserId(player.UserId)
+	profile:Reconcile()
+
+	profile:ListenToRelease(function()
+
+		Profiles[player] = nil
+
+		if player.Parent then
+			player:Kick("Your profile was released.")
+		end
+	end)
+
+	if not player:IsDescendantOf(Players) then
+
+		profile:Release()
+		return
+
+	end
+
+	Profiles[player] = profile
+
+	ApplyProfile(player, profile)
+end
+
+------------------------------------------------------------------------------------------
+-- PUBLIC API
+------------------------------------------------------------------------------------------
+
+function PlayerDataHandler:Init()
+
+	for _, player in Players:GetPlayers() do
+		task.spawn(LoadPlayer, player)
+	end
+
+	Players.PlayerAdded:Connect(LoadPlayer)
+
+	Players.PlayerRemoving:Connect(function(player)
+
+		SaveProfile(player)
+
+		local profile = Profiles[player]
+
+		if profile then
+			profile:Release()
+		end
+	end)
+end
+
+------------------------------------------------------------------------------------------
+
+function PlayerDataHandler:GetProfile(player : Player)
+
+	return GetProfile(player)
+
+end
+
+------------------------------------------------------------------------------------------
+
+function PlayerDataHandler:Set(player : Player, codes)
+
+	SaveProfile(player)
+
+	if codes then
+
+		GetProfile(player).Data[DATA_INDEX.ExtraData] = codes
+
+	end
+end
+
+------------------------------------------------------------------------------------------
+
+function PlayerDataHandler:Update(player : Player)
+
+	SaveProfile(player)
+
+end
+
+------------------------------------------------------------------------------------------
+
+return PlayerDataHandler
