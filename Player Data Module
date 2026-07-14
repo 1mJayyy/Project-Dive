@@ -1,18 +1,13 @@
 --Connected Discord-GitHub
 --[[
-	========================================================================================
 
-	This module is for ProfileService, acting as the single source
-  for persistent player data.
+Responsibilities
+	• Loading player profiles
+	• Reconciling profile data against the latest template
+	• Synchronising saved data with in-game Value objects
+	• Updating profile data before release
+	• Providing controlled access to ProfileService profiles
 
-	Responsibilities
-		• Loading player profiles
-		• Reconciling profile data against the latest template
-		• Synchronising saved data with in-game Value objects
-		• Updating profile data before release
-		• Providing controlled access to ProfileService profiles
-
-==========================================================================================
 ]]
 
 local PlayerDataHandler = {}
